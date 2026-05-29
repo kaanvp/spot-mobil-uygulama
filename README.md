@@ -1,17 +1,8 @@
-<div align="center">
-  <img src="https://via.placeholder.com/150x150?text=Logo+Gelecek" alt="Spot Logo" width="120" height="120">
-  
-  # Spot - Yeni Nesil İkinci El Alışveriş
-  
-  **Yakınınızdaki eşyaları keşfedin, kullanmadıklarınızı kolayca nakite çevirin.**
+# Spot - Mobil İkinci El Pazaryeri
 
-  <p align="center">
-    <img src="https://img.shields.io/badge/Flutter-02569B?style=for-the-badge&logo=flutter&logoColor=white" alt="Flutter">
-    <img src="https://img.shields.io/badge/Firebase-FFCA28?style=for-the-badge&logo=firebase&logoColor=black" alt="Firebase">
-    <img src="https://img.shields.io/badge/Riverpod-1A202C?style=for-the-badge&logo=dart&logoColor=white" alt="Riverpod">
-    <img src="https://img.shields.io/badge/Dart-0175C2?style=for-the-badge&logo=dart&logoColor=white" alt="Dart">
-  </p>
-</div>
+Spot, özellikle yeni bir şehre taşınan kişilerin (öğrenciler, memurlar, aileler) ikinci el ev eşyası ihtiyaçlarını **konum bazlı** ve **bütçe dostu** şekilde karşılamasını sağlayan bir mobil pazar yeri uygulamasıdır.
+
+"Az ama öz" prensibini benimseyen Spot, genel amaçlı platformların karmaşıklığından uzaklaşarak yalnızca **ev eşyaları** dikeyine ve kullanıcının GPS konumuna odaklanır.
 
 ---
 
@@ -33,50 +24,31 @@
 
 ---
 
-## 🌟 Proje Hakkında
+## 🎯 Temel Özellikler
 
-**Spot**, klasik ilan platformlarının hantallığından uzak, tamamen kullanıcı deneyimi (UX) odaklı tasarlanmış modern bir mobil pazar yeridir. Kullanıcılar ister tek bir ürünü, isterlerse de birbiriyle uyumlu ürünleri **"Bundle" (Paket)** halinde avantajlı olarak satabilirler.
+- **Lokasyon Odaklı Arama:** `geolocator` ve `geocoding` kullanılarak GPS üzerinden yarıçap bazlı akıllı ilan filtreleme.
+- **Taşınma Paketi (Bundle):** Birbiriyle uyumlu ürünlerin paket halinde indirimli satılabilmesi.
+- **Eşya İstiyorum (Item Request):** Kullanıcıların bütçe ve konum belirterek ihtiyaç talebi açması.
+- **Gerçek Zamanlı İletişim:** Firebase Realtime DB üzerinden gecikmesiz uygulama içi sohbet veya doğrudan WhatsApp entegrasyonu.
+- **Temiz Arayüz:** Reklamsız, sadece amaca yönelik Material Design 3 arayüz tasarımı.
 
-Haversine algoritması ile desteklenen **lokasyon bazlı arama** sayesinde kullanıcılar, tam olarak bulundukları çevredeki fırsatları anında görebilir ve hızlıca iletişime geçebilirler.
+## 🏗️ Mimari Yapı
 
-### 🔥 Öne Çıkan Özellikler
+Proje, **Feature-First Clean Architecture** prensipleriyle geliştirilmiştir. Her özellik (feature) kendi içinde üç temel katmana (Data, Domain, Presentation) ayrılmıştır.
 
-- 📍 **Akıllı Lokasyon:** Çevrenizdeki (örn: 10km yarıçapındaki) ilanları anında filtreleme ve harita üzerinde görüntüleme yeteneği.
-- 📦 **Bundle (Paket) Sistemi:** Birbiriyle uyumlu birden fazla ürünü tek bir ilan altında toplayıp satabilme özgürlüğü.
-- 💬 **Gerçek Zamanlı Mesajlaşma:** Alıcı ve satıcılar arasında Firebase altyapısıyla çalışan, anlık ve güvenli sohbet deneyimi.
-- ⚡ **Yüksek Performans & Akıcı UI:** Riverpod ile kusursuz state yönetimi ve Material Design 3 prensipleriyle hazırlanmış estetik arayüz.
-- 🔐 **Güvenli Altyapı:** Çevre değişkenleri (`.env`) ile korunan API yapısı ve Firebase Authentication ile güvenli giriş.
+- **State Management:** Riverpod (StreamProvider, FutureProvider, StateNotifier)
+- **Routing:** GoRouter (Declarative routing ve ShellRoute alt yapısı)
+- **Dependency Injection:** GetIt
+- **Backend Servisleri:** Firebase (Firestore, Auth, Storage, Realtime DB)
+- **Görsel Yönetimi:** ImgBB API (Resim yükleme) ve Cached Network Image
 
----
+## 🚀 Kurulum Adımları
 
-## 🛠️ Kullanılan Teknolojiler
-
-| Kategori | Teknoloji / Paket |
-| :--- | :--- |
-| **Framework** | Flutter (Material Design 3) |
-| **State Management** | Riverpod & Riverpod Generator |
-| **Backend & DB** | Firebase (Firestore, Auth, Storage, Realtime DB) |
-| **Görsel Yönetimi** | ImgBB API, Cached Network Image, Image Picker |
-| **Routing** | GoRouter |
-| **Harita & Konum** | Geolocator, Flutter Map, Geocoding, LatLong2 |
-| **Mimari** | Clean Architecture (Feature-First) |
-
----
-
-## 🚀 Kurulum & Çalıştırma
-
-Projeyi kendi bilgisayarınızda derlemek ve geliştirmek için aşağıdaki adımları izleyebilirsiniz.
-
-### Ön Koşullar
-- Flutter SDK (v3.11.1 veya üzeri)
-- Dart SDK
-- Android Studio / VS Code
-
-### Kurulum Adımları
+Projeyi derlemek ve test etmek için aşağıdaki adımları izleyin:
 
 1. **Depoyu Klonlayın:**
    ```bash
-   git clone https://github.com/KULLANICI_ADINIZ/spot_mobil_proje.git
+   git clone https://github.com/kaanvp/spot-mobil-uygulama.git
    cd spot_mobil_proje
    ```
 
@@ -86,22 +58,21 @@ Projeyi kendi bilgisayarınızda derlemek ve geliştirmek için aşağıdaki ad�
    ```
 
 3. **Çevre Değişkenlerini (Env) Ayarlayın:**
-   Proje ana dizininde bulunan `.env.example` dosyasının adını `.env` olarak değiştirin ve kendi Firebase/ImgBB API anahtarlarınızı girin.
-   *(Not: Güvenlik nedeniyle `.env` dosyası repoda bulunmamaktadır, manuel oluşturulmalıdır).*
+   Projeyi çalıştırabilmek için bir `.env` dosyasına ihtiyacınız vardır. Kök dizindeki `.env.example` dosyasının adını `.env` olarak değiştirin ve içeriğindeki Firebase / ImgBB anahtarlarını kendi yapılandırmanızla doldurun.
+   ```bash
+   cp .env.example .env
+   ```
 
-4. **Code Generation (Gerekliyse):**
-   Riverpod generator vb. oluşturulmuş dosyaları güncellemek için:
+4. **Kodu Üretin (Code Generation):**
+   Riverpod ve diğer bağımlılıkların ihtiyaç duyduğu dosyaları oluşturmak için:
    ```bash
    dart run build_runner build -d
    ```
 
-5. **Uygulamayı Başlatın:**
+5. **Projeyi Çalıştırın:**
    ```bash
    flutter run
    ```
 
----
-
-<div align="center">
-  <p>Sevgiyle, kodla ve bolca kahve ile geliştirildi ☕</p>
-</div>
+## 📜 Ek Kaynaklar
+Daha fazla mimari detay, klasör yapısı, veri akış senaryoları ve hızlı referanslar için proje kök dizinindeki `Spot_Teknik_Dokuman.md` dosyasını inceleyebilirsiniz.
