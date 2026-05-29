@@ -1,0 +1,316 @@
+// lib/features/messages/data/data_sources/realtime_db_data_source.dart
+
+import 'package:firebase_core/firebase_core.dart';
+import 'package:firebase_database/firebase_database.dart';
+import 'package:flutter/foundation.dart';
+import '../../domain/entities/chat_room_entity.dart';
+import '../../domain/entities/message_entity.dart';
+
+class RealtimeDbDataSource {
+  static const _dbUrl =
+      'https://spot-uygulamasi-default-rtdb.europe-west1.firebasedatabase.app';
+
+  final FirebaseDatabase _db;
+
+  RealtimeDbDataSource({FirebaseDatabase? db})
+      : _db = db ??
+            FirebaseDatabase.instanceFor(
+              app: Firebase.app(),
+              databaseURL: _dbUrl,
+            );
+
+  // ── Oda Oluştur / Getir ───────────────────────────────────
+  /// buyerId ve sellerId'den deterministik roomId üretir.
+  String _buildRoomId(String buyerId, String sellerId) {
+    final sorted = [buyerId, sellerId]..sort();
+    return '${sorted[0]}_${sorted[1]}';
+  }
+
+  Future<String> createOrGetChatRoom(
+    String buyerId,
+    String sellerId, {
+    String? listingId,
+    String? listingTitle,
+    String? buyerName,
+    String? sellerName,
+  }) async {
+    try {
+      final roomId = _buildRoomId(buyerId, sellerId);
+      final ref = _db.ref('chatRooms/$roomId');
+      final snap = await ref.get().timeout(const Duration(seconds: 10));
+
+      if (!snap.exists) {
+        // Yeni oda oluştur
+        await ref.set({
+          'buyerId': buyerId,
+          'sellerId': sellerId,
+          'buyerName': buyerName,
+          'sellerName': sellerName,
+          'listingId': listingId,
+          'listingTitle': listingTitle,
+          'lastMessage': null,
+          'lastMessageAt': null,
+          'createdAt': ServerValue.timestamp,
+        });
+      } else {
+        // Oda zaten var — buyerId için gizleme/clearedAt bayrağını kaldır
+        // (kullanıcı sohbeti silmiş olsa bile yeni konuşma başlatıyor)
+        await ref.update({
+          'hiddenFor/$buyerId': null,
+          'clearedAt/$buyerId': ServerValue.timestamp,
+          // listingId/title güncelle (farklı ürünle tekrar mesajlaşıyor olabilir)
+          // ignore: use_null_aware_elements
+          if (listingId != null) 'listingId': listingId,
+          // ignore: use_null_aware_elements
+          if (listingTitle != null) 'listingTitle': listingTitle,
+        });
+      }
+      return roomId;
+    } catch (e) {
+      debugPrint('createOrGetChatRoom error: $e');
+      rethrow;
+    }
+  }
+
+  // ── Mesajları Dinle ───────────────────────────────────────
+  /// [clearedAfterMs] verilirse, bu timestamp'ten önceki mesajlar filtrelenir.
+  Stream<List<MessageEntity>> watchMessages(
+    String roomId, {
+    int? clearedAfterMs,
+  }) {
+    return _db
+        .ref('messages/$roomId')
+        .orderByChild('sentAt')
+        .onValue
+        .map((event) {
+      final data = event.snapshot.value;
+      if (data == null) return <MessageEntity>[];
+      try {
+        final map = Map<String, dynamic>.from(data as Map);
+        final messages = map.entries.map((e) {
+          final m = Map<String, dynamic>.from(e.value as Map);
+          return MessageEntity(
+            id: e.key,
+            senderId: m['senderId'] as String? ?? '',
+            text: m['text'] as String? ?? '',
+            sentAt: DateTime.fromMillisecondsSinceEpoch(
+                m['sentAt'] as int? ?? 0),
+            isRead: m['isRead'] as bool? ?? false,
+          );
+        }).toList()
+          ..sort((a, b) => a.sentAt.compareTo(b.sentAt));
+
+        // Per-user clearedAt filtresi: silinme tarihinden önceki mesajları gizle
+        if (clearedAfterMs != null) {
+          final clearedDate =
+              DateTime.fromMillisecondsSinceEpoch(clearedAfterMs);
+          return messages
+              .where((m) => m.sentAt.isAfter(clearedDate))
+              .toList();
+        }
+        return messages;
+      } catch (e) {
+        debugPrint('watchMessages parse error: $e');
+        return <MessageEntity>[];
+      }
+    });
+  }
+
+  // ── Mesaj Gönder ──────────────────────────────────────────
+  Future<void> sendMessage(String roomId, MessageEntity message) async {
+    try {
+      final messagesRef = _db.ref('messages/$roomId').push();
+      await messagesRef.set({
+        'senderId': message.senderId,
+        'text': message.text,
+        'sentAt': ServerValue.timestamp,
+        'isRead': false,
+      }).timeout(const Duration(seconds: 10));
+
+      // Yeni mesaj geldiğinde sohbet HER İKİ kullanıcı için de tekrar görünür olsun
+      await _db.ref('chatRooms/$roomId').update({
+        'lastMessage': message.text,
+        'lastMessageAt': ServerValue.timestamp,
+        'lastMessageSenderId': message.senderId,
+        'hiddenFor': null, // Herkes için gizliliği kaldır
+      });
+    } catch (e) {
+      debugPrint('sendMessage error: $e');
+      rethrow;
+    }
+  }
+
+  // ── Kullanıcı Odaları — Gerçek Zamanlı Stream ─────────────
+  Stream<List<ChatRoomEntity>> watchUserChatRooms(String uid) {
+    return _db.ref('chatRooms').onValue.map((event) {
+      final data = event.snapshot.value;
+      if (data == null) return <ChatRoomEntity>[];
+      try {
+        final map = Map<String, dynamic>.from(data as Map);
+        return map.entries
+            .where((e) {
+              final room = Map<String, dynamic>.from(e.value as Map);
+              // Katılımcı mı?
+              final isParticipant =
+                  room['buyerId'] == uid || room['sellerId'] == uid;
+              if (!isParticipant) return false;
+              // Bu kullanıcı için gizlenmiş mi?
+              final hiddenForMap = room['hiddenFor'];
+              if (hiddenForMap is Map && hiddenForMap[uid] == true) {
+                return false;
+              }
+              return true;
+            })
+            .map((e) => _parseRoom(e.key, e.value))
+            .toList()
+          ..sort((a, b) {
+            final aTime = a.lastMessageAt;
+            final bTime = b.lastMessageAt;
+            if (aTime == null && bTime == null) return 0;
+            if (aTime == null) return 1;
+            if (bTime == null) return -1;
+            return bTime.compareTo(aTime); // En yeni üstte
+          });
+      } catch (e) {
+        debugPrint('watchUserChatRooms parse error: $e');
+        return <ChatRoomEntity>[];
+      }
+    });
+  }
+
+  /// Map verisini `ChatRoomEntity`'ye dönüştürür.
+  ChatRoomEntity _parseRoom(String roomId, dynamic rawValue) {
+    final room = Map<String, dynamic>.from(rawValue as Map);
+
+    // clearedAt: {uid: timestamp} map'ini parse et
+    Map<String, DateTime>? clearedAtMap;
+    final rawClearedAt = room['clearedAt'];
+    if (rawClearedAt is Map) {
+      clearedAtMap = {};
+      rawClearedAt.forEach((k, v) {
+        if (v is int) {
+          clearedAtMap![k.toString()] =
+              DateTime.fromMillisecondsSinceEpoch(v);
+        }
+      });
+    }
+
+    // hiddenFor: {uid: true} map'ini parse et
+    Map<String, bool>? hiddenForMap;
+    final rawHiddenFor = room['hiddenFor'];
+    if (rawHiddenFor is Map) {
+      hiddenForMap = {};
+      rawHiddenFor.forEach((k, v) {
+        if (v == true) hiddenForMap![k.toString()] = true;
+      });
+    }
+
+    return ChatRoomEntity(
+      roomId: roomId,
+      buyerId: room['buyerId'] as String? ?? '',
+      sellerId: room['sellerId'] as String? ?? '',
+      listingId: room['listingId'] as String?,
+      listingTitle: room['listingTitle'] as String?,
+      buyerName: room['buyerName'] as String?,
+      sellerName: room['sellerName'] as String?,
+      lastMessage: room['lastMessage'] as String?,
+      lastMessageAt: room['lastMessageAt'] != null
+          ? DateTime.fromMillisecondsSinceEpoch(
+              room['lastMessageAt'] as int)
+          : null,
+      lastMessageSenderId: room['lastMessageSenderId'] as String?,
+      clearedAt: clearedAtMap,
+      hiddenFor: hiddenForMap,
+    );
+  }
+
+  // ── Mesajları Okundu İşaretle ─────────────────────────────
+  Future<void> markMessagesAsRead(String roomId, String userId) async {
+    try {
+      final messagesRef = _db.ref('messages/$roomId');
+      final snapshot = await messagesRef.get();
+
+      if (snapshot.exists) {
+        final Map<dynamic, dynamic> messages = snapshot.value as Map;
+        final updates = <String, dynamic>{};
+
+        messages.forEach((key, value) {
+          final msgData = Map<String, dynamic>.from(value as Map);
+          if (msgData['senderId'] != userId && msgData['isRead'] == false) {
+            updates['$key/isRead'] = true;
+          }
+        });
+
+        if (updates.isNotEmpty) {
+          await messagesRef.update(updates);
+        }
+      }
+    } catch (e) {
+      debugPrint('markMessagesAsRead error: $e');
+    }
+  }
+
+  // ── Toplam Okunmamış Mesaj Sayısını Dinle ──────────────────
+  Stream<int> watchUnreadMessagesCount(String userId) {
+    return _db.ref('messages').onValue.map((event) {
+      final data = event.snapshot.value;
+      if (data == null) return 0;
+
+      int count = 0;
+      final Map<dynamic, dynamic> allMessages = data as Map;
+
+      allMessages.forEach((roomId, roomMessages) {
+        if (roomMessages is Map) {
+          roomMessages.forEach((msgId, msgDataMap) {
+            final msgData = Map<String, dynamic>.from(msgDataMap as Map);
+            if (msgData['senderId'] != userId &&
+                msgData['isRead'] == false) {
+              count++;
+            }
+          });
+        }
+      });
+
+      return count;
+    });
+  }
+
+  // ── Soft Delete — Kullanıcı için sohbeti gizle ────────────
+  /// Firebase'den silmez; sadece bu kullanıcı için gizler.
+  /// [clearedAt] olarak anı kaydeder — bu tarihten önceki mesajlar gizlenir.
+  Future<void> softDeleteChatRoom(String roomId, String userId) async {
+    try {
+      await _db.ref('chatRooms/$roomId').update({
+        'hiddenFor/$userId': true,
+        'clearedAt/$userId': ServerValue.timestamp,
+      });
+      // Sohbet gizlendiğinde okunmamış mesaj kalmasın ki sayaçta (kırmızı rozet) gözükmesin
+      await markMessagesAsRead(roomId, userId);
+    } catch (e) {
+      debugPrint('softDeleteChatRoom error: $e');
+      rethrow;
+    }
+  }
+
+  // ── Hard Delete (Yönetici / Temizlik) ─────────────────────
+  /// Her iki kullanıcı da silmişse veya admin tarafından kullanılır.
+  Future<void> deleteChatRoom(String roomId) async {
+    try {
+      await _db.ref('messages/$roomId').remove();
+      await _db.ref('chatRooms/$roomId').remove();
+    } catch (e) {
+      debugPrint('deleteChatRoom error: $e');
+      rethrow;
+    }
+  }
+
+  // ── Tek Mesaj Sil ─────────────────────────────────────────
+  Future<void> deleteMessage(String roomId, String messageId) async {
+    try {
+      await _db.ref('messages/$roomId/$messageId').remove();
+    } catch (e) {
+      debugPrint('deleteMessage error: $e');
+      rethrow;
+    }
+  }
+}
