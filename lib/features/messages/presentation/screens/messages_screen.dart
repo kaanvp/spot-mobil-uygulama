@@ -201,20 +201,38 @@ class _ChatRoomList extends ConsumerWidget {
                       fontWeight: FontWeight.w600,
                       color: Color(0xFF1A1A2E)),
                 ),
-                subtitle: Text(
-                  room.listingTitle != null
-                      ? '${room.listingTitle} · ${room.lastMessage ?? "..."}'
-                      : room.lastMessage ?? '...',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: AppColors.textSecondary,
-                    fontSize: 13,
-                    fontWeight: (room.lastMessageSenderId != null &&
-                            room.lastMessageSenderId != uid)
-                        ? FontWeight.bold
-                        : FontWeight.normal,
-                  ),
+                subtitle: Builder(
+                  builder: (context) {
+                    // clearedAt sonrası: eski lastMessage'ı gösterme
+                    final cleared = room.clearedAtFor(uid);
+                    final msgTime = room.lastMessageAt;
+                    final isStale = cleared != null &&
+                        msgTime != null &&
+                        msgTime.isBefore(cleared);
+
+                    final displayMessage = isStale
+                        ? '...'
+                        : room.lastMessage ?? '...';
+
+                    final subtitle = room.listingTitle != null
+                        ? '${room.listingTitle} · $displayMessage'
+                        : displayMessage;
+
+                    return Text(
+                      subtitle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: AppColors.textSecondary,
+                        fontSize: 13,
+                        fontWeight: (!isStale &&
+                                room.lastMessageSenderId != null &&
+                                room.lastMessageSenderId != uid)
+                            ? FontWeight.bold
+                            : FontWeight.normal,
+                      ),
+                    );
+                  },
                 ),
                 trailing: Column(
                   mainAxisAlignment: MainAxisAlignment.center,

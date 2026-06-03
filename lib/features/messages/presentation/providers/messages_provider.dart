@@ -13,11 +13,13 @@ final realtimeDbDataSourceProvider = Provider<RealtimeDbDataSource>(
 // ── Mesajları dinle ───────────────────────────────────────
 // clearedAfterMs: Kullanıcının sohbeti sildiği timestamp (ms).
 // Bu tarihten önceki mesajlar filtrelenir.
+// userId: Kullanıcının sildiği (deletedFor) mesajları gizlemek için.
 final watchMessagesProvider = StreamProvider.family
-    .autoDispose<List<MessageEntity>, ({String roomId, int? clearedAfterMs})>(
+    .autoDispose<List<MessageEntity>, ({String roomId, int? clearedAfterMs, String? userId})>(
   (ref, params) => ref.watch(realtimeDbDataSourceProvider).watchMessages(
         params.roomId,
         clearedAfterMs: params.clearedAfterMs,
+        userId: params.userId,
       ),
 );
 

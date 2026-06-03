@@ -3,6 +3,7 @@
 // Login ve Register ekranlarında kullanılan ortak dark-theme input widget'ı.
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../../core/theme/app_colors.dart';
 
 class SpotTextField extends StatelessWidget {
@@ -13,6 +14,8 @@ class SpotTextField extends StatelessWidget {
   final TextInputType? keyboardType;
   final Widget? suffixIcon;
   final String? Function(String?)? validator;
+  final List<TextInputFormatter>? inputFormatters;
+  final int? maxLength;
 
   const SpotTextField({
     super.key,
@@ -23,6 +26,8 @@ class SpotTextField extends StatelessWidget {
     this.keyboardType,
     this.suffixIcon,
     this.validator,
+    this.inputFormatters,
+    this.maxLength,
   });
 
   @override
@@ -45,6 +50,8 @@ class SpotTextField extends StatelessWidget {
           obscureText: obscureText,
           keyboardType: keyboardType,
           validator: validator,
+          inputFormatters: inputFormatters,
+          maxLength: maxLength,
           style: const TextStyle(
             color: Colors.white,
             fontSize: 14,

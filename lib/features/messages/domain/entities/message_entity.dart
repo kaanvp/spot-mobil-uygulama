@@ -7,11 +7,15 @@ class MessageEntity {
   final DateTime sentAt;
   final bool isRead;
 
+  /// Per-user soft delete: {uid: true} ise mesaj o kullanıcıya gösterilmez.
+  final Map<String, bool>? deletedFor;
+
   const MessageEntity({
     required this.id,
     required this.senderId,
     required this.text,
     required this.sentAt,
     this.isRead = false,
+    this.deletedFor,
   });
 }

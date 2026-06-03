@@ -8,6 +8,7 @@ import '../../../../shared/widgets/user_avatar.dart';
 import '../../../auth/presentation/providers/auth_provider.dart';
 import '../providers/messages_provider.dart';
 import '../../domain/entities/message_entity.dart';
+import '../../domain/entities/chat_room_entity.dart';
 import '../../../sales/presentation/providers/sales_provider.dart';
 import '../../../sales/data/models/sale_transaction_model.dart';
 import '../../../listings/presentation/providers/listings_provider.dart';
@@ -42,11 +43,19 @@ class _ChatDetailScreenState extends ConsumerState<ChatDetailScreen> {
     }
   }
 
-  String _getOtherUserId(String roomId, String currentUserId) {
+  /// Oda verisinden diğer kullanıcı ID'sini güvenle döner.
+  /// Oda entity'si yoksa (yükleniyor vs.) boş döner.
+  String _getOtherUserId(String roomId, String currentUserId,
+      {ChatRoomEntity? room}) {
+    // Oda entity'si varsa direkt kullan (en güvenli yol)
+    if (room != null) return room.otherUserId(currentUserId);
+    // Fallback: eski format uid1_uid2 için
     final parts = roomId.split('_');
     if (parts.length < 2) return '';
-    return parts.firstWhere((id) => id != currentUserId,
-        orElse: () => parts[0]);
+    return parts.firstWhere(
+      (id) => id != currentUserId && id.isNotEmpty,
+      orElse: () => parts[0],
+    );
   }
 
   @override
@@ -57,8 +66,6 @@ class _ChatDetailScreenState extends ConsumerState<ChatDetailScreen> {
           body: Center(child: Text('Oturum açılmadı.')));
     }
 
-    final otherUserId = _getOtherUserId(widget.roomId, user.uid);
-
     // StreamProvider — gerçek zamanlı oda bilgisi
     final roomsAsync = ref.watch(userChatRoomsProvider(user.uid));
     final room = roomsAsync.whenOrNull(
@@ -66,12 +73,14 @@ class _ChatDetailScreenState extends ConsumerState<ChatDetailScreen> {
           rooms.where((r) => r.roomId == widget.roomId).firstOrNull,
     );
 
+    final otherUserId = _getOtherUserId(widget.roomId, user.uid, room: room);
+
     // Per-user clearedAt: bu tarihten önceki mesajlar gösterilmez
     final clearedAfterMs =
         room?.clearedAtFor(user.uid)?.millisecondsSinceEpoch;
 
     final messagesAsync = ref.watch(watchMessagesProvider(
-      (roomId: widget.roomId, clearedAfterMs: clearedAfterMs),
+      (roomId: widget.roomId, clearedAfterMs: clearedAfterMs, userId: user.uid),
     ));
 
     // Mesajlar geldiğinde okundu işaretle

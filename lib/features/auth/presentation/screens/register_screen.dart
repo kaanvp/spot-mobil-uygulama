@@ -1,6 +1,7 @@
 // lib/features/auth/presentation/screens/register_screen.dart
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../../../core/router/app_router.dart';
@@ -110,6 +111,7 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
                 ),
                 child: Form(
                   key: _formKey,
+                  autovalidateMode: AutovalidateMode.onUserInteraction,
                   child: Column(
                     children: [
                       SpotTextField(
@@ -143,12 +145,19 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
                         label: 'Telefon',
                         hint: '05XX XXX XX XX',
                         keyboardType: TextInputType.phone,
+                        inputFormatters: [
+                          FilteringTextInputFormatter.digitsOnly,
+                          LengthLimitingTextInputFormatter(11),
+                        ],
                         validator: (v) {
                           if (v == null || v.isEmpty) {
                             return 'Telefon boş olamaz';
                           }
-                          if (v.length < 10) {
-                            return 'Geçerli bir numara gir';
+                          if (v.length != 11) {
+                            return 'Telefon numarası 11 haneli olmalıdır';
+                          }
+                          if (!v.startsWith('05')) {
+                            return 'Numara 05 ile başlamalıdır';
                           }
                           return null;
                         },

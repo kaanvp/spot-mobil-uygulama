@@ -20,10 +20,12 @@ class RealtimeDbDataSource {
             );
 
   // ── Oda Oluştur / Getir ───────────────────────────────────
-  /// buyerId ve sellerId'den deterministik roomId üretir.
-  String _buildRoomId(String buyerId, String sellerId) {
+  /// buyerId, sellerId ve listingId'den deterministik roomId üretir.
+  /// Her ürün için ayrı sohbet odası oluşturulur.
+  String _buildRoomId(String buyerId, String sellerId, {String? listingId}) {
     final sorted = [buyerId, sellerId]..sort();
-    return '${sorted[0]}_${sorted[1]}';
+    final base = '${sorted[0]}_${sorted[1]}';
+    return listingId != null ? '${base}_$listingId' : base;
   }
 
   Future<String> createOrGetChatRoom(
@@ -35,7 +37,7 @@ class RealtimeDbDataSource {
     String? sellerName,
   }) async {
     try {
-      final roomId = _buildRoomId(buyerId, sellerId);
+      final roomId = _buildRoomId(buyerId, sellerId, listingId: listingId);
       final ref = _db.ref('chatRooms/$roomId');
       final snap = await ref.get().timeout(const Duration(seconds: 10));
 
@@ -53,17 +55,16 @@ class RealtimeDbDataSource {
           'createdAt': ServerValue.timestamp,
         });
       } else {
-        // Oda zaten var — buyerId için gizleme/clearedAt bayrağını kaldır
+        // Oda zaten var — buyerId için gizleme bayrağını kaldır
         // (kullanıcı sohbeti silmiş olsa bile yeni konuşma başlatıyor)
-        await ref.update({
+        final updates = <String, dynamic>{
           'hiddenFor/$buyerId': null,
           'clearedAt/$buyerId': ServerValue.timestamp,
-          // listingId/title güncelle (farklı ürünle tekrar mesajlaşıyor olabilir)
-          // ignore: use_null_aware_elements
-          if (listingId != null) 'listingId': listingId,
-          // ignore: use_null_aware_elements
-          if (listingTitle != null) 'listingTitle': listingTitle,
-        });
+        };
+        // Kullanıcı adları güncellenmiş olabilir
+        if (buyerName != null) updates['buyerName'] = buyerName;
+        if (sellerName != null) updates['sellerName'] = sellerName;
+        await ref.update(updates);
       }
       return roomId;
     } catch (e) {
@@ -74,9 +75,11 @@ class RealtimeDbDataSource {
 
   // ── Mesajları Dinle ───────────────────────────────────────
   /// [clearedAfterMs] verilirse, bu timestamp'ten önceki mesajlar filtrelenir.
+  /// [userId] verilirse, kullanıcının sildiği (deletedFor) mesajlar gizlenir.
   Stream<List<MessageEntity>> watchMessages(
     String roomId, {
     int? clearedAfterMs,
+    String? userId,
   }) {
     return _db
         .ref('messages/$roomId')
@@ -89,6 +92,17 @@ class RealtimeDbDataSource {
         final map = Map<String, dynamic>.from(data as Map);
         final messages = map.entries.map((e) {
           final m = Map<String, dynamic>.from(e.value as Map);
+
+          // deletedFor map'ini parse et
+          Map<String, bool>? deletedForMap;
+          final rawDeletedFor = m['deletedFor'];
+          if (rawDeletedFor is Map) {
+            deletedForMap = {};
+            rawDeletedFor.forEach((k, v) {
+              if (v == true) deletedForMap![k.toString()] = true;
+            });
+          }
+
           return MessageEntity(
             id: e.key,
             senderId: m['senderId'] as String? ?? '',
@@ -96,19 +110,25 @@ class RealtimeDbDataSource {
             sentAt: DateTime.fromMillisecondsSinceEpoch(
                 m['sentAt'] as int? ?? 0),
             isRead: m['isRead'] as bool? ?? false,
+            deletedFor: deletedForMap,
           );
         }).toList()
           ..sort((a, b) => a.sentAt.compareTo(b.sentAt));
+
+        // Per-user deletedFor filtresi: kullanıcının sildiği mesajları gizle
+        var filtered = messages.where((m) {
+          if (userId != null && m.deletedFor?[userId] == true) return false;
+          return true;
+        });
 
         // Per-user clearedAt filtresi: silinme tarihinden önceki mesajları gizle
         if (clearedAfterMs != null) {
           final clearedDate =
               DateTime.fromMillisecondsSinceEpoch(clearedAfterMs);
-          return messages
-              .where((m) => m.sentAt.isAfter(clearedDate))
-              .toList();
+          filtered = filtered.where((m) => m.sentAt.isAfter(clearedDate));
         }
-        return messages;
+
+        return filtered.toList();
       } catch (e) {
         debugPrint('watchMessages parse error: $e');
         return <MessageEntity>[];
@@ -127,12 +147,13 @@ class RealtimeDbDataSource {
         'isRead': false,
       }).timeout(const Duration(seconds: 10));
 
-      // Yeni mesaj geldiğinde sohbet HER İKİ kullanıcı için de tekrar görünür olsun
+      // Sadece mesajı gönderenin gizliliğini kaldır.
+      // Karşı taraf sohbeti silmişse, onun gizliliği korunur.
       await _db.ref('chatRooms/$roomId').update({
         'lastMessage': message.text,
         'lastMessageAt': ServerValue.timestamp,
         'lastMessageSenderId': message.senderId,
-        'hiddenFor': null, // Herkes için gizliliği kaldır
+        'hiddenFor/${message.senderId}': null,
       });
     } catch (e) {
       debugPrint('sendMessage error: $e');
@@ -251,25 +272,71 @@ class RealtimeDbDataSource {
   }
 
   // ── Toplam Okunmamış Mesaj Sayısını Dinle ──────────────────
+  /// hiddenFor ve clearedAt dikkate alınarak hesaplanır.
+  /// Kullanıcının sildiği odalardaki mesajlar sayılmaz.
   Stream<int> watchUnreadMessagesCount(String userId) {
-    return _db.ref('messages').onValue.map((event) {
-      final data = event.snapshot.value;
-      if (data == null) return 0;
+    // chatRooms ve messages stream'lerini birlikte dinle
+    return _db.ref('chatRooms').onValue.asyncMap((roomsEvent) async {
+      final roomsData = roomsEvent.snapshot.value;
+      if (roomsData == null) return 0;
+
+      final roomsMap = Map<String, dynamic>.from(roomsData as Map);
+
+      // Bu kullanıcıya ait ve gizlenmemiş odaları filtrele
+      final visibleRooms = <String, int?>{}; // roomId -> clearedAtMs
+      roomsMap.forEach((roomId, roomValue) {
+        final room = Map<String, dynamic>.from(roomValue as Map);
+        final isParticipant =
+            room['buyerId'] == userId || room['sellerId'] == userId;
+        if (!isParticipant) return;
+
+        // hiddenFor kontrolü
+        final hiddenForMap = room['hiddenFor'];
+        if (hiddenForMap is Map && hiddenForMap[userId] == true) return;
+
+        // clearedAt timestamp'ini al
+        int? clearedMs;
+        final clearedAtMap = room['clearedAt'];
+        if (clearedAtMap is Map && clearedAtMap[userId] is int) {
+          clearedMs = clearedAtMap[userId] as int;
+        }
+        visibleRooms[roomId] = clearedMs;
+      });
+
+      if (visibleRooms.isEmpty) return 0;
+
+      // Mesajları kontrol et
+      final messagesSnap = await _db.ref('messages').get();
+      final messagesData = messagesSnap.value;
+      if (messagesData == null) return 0;
 
       int count = 0;
-      final Map<dynamic, dynamic> allMessages = data as Map;
+      final allMessages = Map<String, dynamic>.from(messagesData as Map);
 
-      allMessages.forEach((roomId, roomMessages) {
-        if (roomMessages is Map) {
-          roomMessages.forEach((msgId, msgDataMap) {
-            final msgData = Map<String, dynamic>.from(msgDataMap as Map);
-            if (msgData['senderId'] != userId &&
-                msgData['isRead'] == false) {
-              count++;
-            }
-          });
-        }
-      });
+      for (final entry in visibleRooms.entries) {
+        final roomId = entry.key;
+        final clearedMs = entry.value;
+        final roomMessages = allMessages[roomId];
+        if (roomMessages is! Map) continue;
+
+        roomMessages.forEach((msgId, msgDataMap) {
+          final msgData = Map<String, dynamic>.from(msgDataMap as Map);
+          if (msgData['senderId'] == userId) return;
+          if (msgData['isRead'] == true) return;
+
+          // deletedFor kontrolü
+          final deletedFor = msgData['deletedFor'];
+          if (deletedFor is Map && deletedFor[userId] == true) return;
+
+          // clearedAt kontrolü
+          if (clearedMs != null) {
+            final sentAt = msgData['sentAt'] as int? ?? 0;
+            if (sentAt <= clearedMs) return;
+          }
+
+          count++;
+        });
+      }
 
       return count;
     });
@@ -304,12 +371,16 @@ class RealtimeDbDataSource {
     }
   }
 
-  // ── Tek Mesaj Sil ─────────────────────────────────────────
-  Future<void> deleteMessage(String roomId, String messageId) async {
+  // ── Tek Mesaj Sil (Per-User Soft Delete) ───────────────────
+  /// Mesajı Firebase'den silmez, sadece bu kullanıcı için gizler.
+  Future<void> softDeleteMessage(
+      String roomId, String messageId, String userId) async {
     try {
-      await _db.ref('messages/$roomId/$messageId').remove();
+      await _db.ref('messages/$roomId/$messageId').update({
+        'deletedFor/$userId': true,
+      });
     } catch (e) {
-      debugPrint('deleteMessage error: $e');
+      debugPrint('softDeleteMessage error: $e');
       rethrow;
     }
   }
